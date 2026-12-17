@@ -1,0 +1,1812 @@
+# GeoGuessr Street View Game
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>WorldGuessr — Interactive Street View Geography Game</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&family=Inter:wght@400;500;600;700&family=Roboto:wght@400;500;700&display=swap" rel="stylesheet" />
+  <style>
+    * {
+      box-sizing: border-box;
+      user-select: none;
+    }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background-color: #0b0f19;
+      font-family: 'Inter', sans-serif;
+      color: #f8fafc;
+    }
+    h1, h2, h3, .font-display {
+      font-family: 'Space Grotesk', sans-serif;
+    }
+    /* Fullscreen Street View Iframe */
+    #streetview-frame {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      border: 0;
+      z-index: 1;
+      background: #0f172a;
+    }
+    /* Subtle top gradient so HUD pops without blocking iframe interaction */
+    .top-gradient {
+      position: absolute;
+      top: 0;
+      left: 0;
+      right: 0;
+      height: 92px;
+      background: linear-gradient(to bottom, rgba(9, 13, 22, 0.85), rgba(9, 13, 22, 0));
+      pointer-events: none;
+      z-index: 10;
+    }
+    /* Mini-map container with smooth expand on hover / tap */
+    #minimap-wrapper {
+      position: absolute;
+      bottom: 20px;
+      right: 20px;
+      width: 340px;
+      height: 245px;
+      z-index: 30;
+      border-radius: 16px;
+      overflow: hidden;
+      background: #aad3df;
+      border: 2px solid rgba(255, 255, 255, 0.25);
+      box-shadow: 0 20px 45px rgba(0, 0, 0, 0.7);
+      transition: width 0.25s cubic-bezier(0.22, 1, 0.36, 1),
+                  height 0.25s cubic-bezier(0.22, 1, 0.36, 1),
+                  border-color 0.2s ease;
+      display: flex;
+      flex-direction: column;
+    }
+    #minimap-wrapper.expanded,
+    #minimap-wrapper:hover {
+      width: 520px;
+      height: 390px;
+      border-color: rgba(56, 189, 248, 0.85);
+    }
+    @media (max-width: 640px) {
+      #minimap-wrapper {
+        width: calc(100vw - 24px);
+        right: 12px;
+        bottom: 12px;
+        height: 215px;
+      }
+      #minimap-wrapper.expanded,
+      #minimap-wrapper:hover {
+        width: calc(100vw - 24px);
+        height: 55vh;
+      }
+    }
+    #map-canvas-container {
+      position: relative;
+      flex: 1;
+      width: 100%;
+      overflow: hidden;
+      background: #aad3df;
+      cursor: crosshair;
+      touch-action: none;
+    }
+    #guess-map-canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+    #result-map-container {
+      position: relative;
+      width: 100%;
+      height: 255px;
+      border-radius: 12px;
+      overflow: hidden;
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      background: #aad3df;
+    }
+    #result-map-canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+    /* Glassmorphism panels */
+    .glass-pill {
+      background: rgba(15, 23, 42, 0.85);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      border: 1px solid rgba(255, 255, 255, 0.15);
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+    }
+  </style>
+</head>
+<body>
+
+  <!-- Top Gradient for HUD legibility -->
+  <div class="top-gradient"></div>
+
+  <!-- Live Google Maps Street View Embed -->
+  <iframe
+    id="streetview-frame"
+    referrerpolicy="no-referrer-when-downgrade"
+    loading="eager"
+    src="https://www.google.com/maps/embed/v1/streetview?key=__CODING_CANVAS_MAPS_EMBED_API_KEY__&location=35.6595,139.7004&heading=45&pitch=5&fov=85"
+    allowfullscreen>
+  </iframe>
+
+  <!-- Top HUD Bar -->
+  <header class="fixed top-0 left-0 right-0 z-20 px-4 py-3 flex flex-wrap items-center justify-between gap-2 pointer-events-none">
+    <!-- Brand & Reset -->
+    <div class="flex items-center gap-2.5 pointer-events-auto">
+      <div class="glass-pill px-4 py-2 rounded-2xl flex items-center gap-2.5">
+        <span class="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse"></span>
+        <span class="font-display font-bold text-lg tracking-tight text-white">WORLD<span class="text-sky-400">GUESSR</span></span>
+      </div>
+
+      <button id="return-start-btn" title="Return to starting panorama" class="glass-pill hover:bg-slate-800 active:scale-95 transition px-3 py-2 rounded-2xl text-xs font-semibold text-slate-200 flex items-center gap-1.5 cursor-pointer">
+        <svg class="w-4 h-4 text-sky-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M3 10h10a8 8 0 018 8v2M3 10l6 6m-6-6l6-6" />
+        </svg>
+        <span>Reset Start</span>
+      </button>
+    </div>
+
+    <!-- Center Round / Score / Timer Stats -->
+    <div class="glass-pill px-5 py-2 rounded-2xl flex items-center gap-5 pointer-events-auto">
+      <div class="text-center">
+        <div class="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">Round</div>
+        <div id="hud-round" class="font-display font-bold text-base text-white">1 / 5</div>
+      </div>
+      <div class="h-6 w-px bg-white/10"></div>
+      <div class="text-center">
+        <div class="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">Total Score</div>
+        <div id="hud-score" class="font-display font-bold text-base text-emerald-400">0</div>
+      </div>
+      <div class="h-6 w-px bg-white/10"></div>
+      <div class="text-center">
+        <div class="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">Time</div>
+        <div id="hud-timer" class="font-display font-bold text-base text-amber-300">00:00</div>
+      </div>
+    </div>
+
+    <!-- Hint Button -->
+    <div class="pointer-events-auto">
+      <button id="hint-btn" class="glass-pill hover:bg-slate-800 active:scale-95 transition px-3.5 py-2 rounded-2xl text-xs font-semibold text-amber-300 flex items-center gap-1.5 cursor-pointer">
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+        </svg>
+        <span>Region Clue (-500 pts)</span>
+      </button>
+    </div>
+  </header>
+
+  <!-- Floating Clue Toast -->
+  <div id="clue-banner" class="hidden fixed top-20 left-1/2 -translate-x-1/2 z-20 glass-pill px-4 py-2 rounded-xl border-amber-400/40 text-amber-200 text-xs font-medium shadow-xl">
+    Clue: <span id="clue-text" class="font-semibold text-white"></span>
+  </div>
+
+  <!-- Bottom-Left Street View Movement & Compass Pad -->
+  <div class="fixed bottom-5 left-5 z-20 flex flex-col gap-2 pointer-events-auto">
+    <!-- Compass & Step Status -->
+    <div class="glass-pill px-3 py-1.5 rounded-xl flex items-center justify-between gap-3 text-xs">
+      <div class="flex items-center gap-1.5 text-slate-300">
+        <span class="text-sky-400 font-bold">Compass:</span>
+        <span id="compass-dir" class="font-display font-bold text-white">NE (45°)</span>
+      </div>
+      <span class="text-slate-500">|</span>
+      <div class="text-slate-400">
+        Steps: <span id="step-count" class="text-emerald-400 font-semibold">0</span>
+      </div>
+    </div>
+
+    <!-- Directional Walk / Turn D-Pad -->
+    <div class="glass-pill p-2.5 rounded-2xl flex items-center gap-2">
+      <div class="grid grid-cols-3 gap-1.5">
+        <div></div>
+        <button id="move-forward-btn" title="Walk Forward (W / Up Arrow)" class="w-10 h-10 rounded-xl bg-sky-500/20 hover:bg-sky-500/40 border border-sky-400/40 text-sky-200 flex items-center justify-center active:scale-90 transition cursor-pointer">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M5 15l7-7 7 7" />
+          </svg>
+        </button>
+        <div></div>
+
+        <button id="turn-left-btn" title="Turn Left 45° (A / Left Arrow)" class="w-10 h-10 rounded-xl bg-slate-800/90 hover:bg-slate-700 border border-white/15 text-slate-200 flex items-center justify-center active:scale-90 transition cursor-pointer">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M15 19l-7-7 7-7" />
+          </svg>
+        </button>
+        <button id="move-back-btn" title="Step Backward (S / Down Arrow)" class="w-10 h-10 rounded-xl bg-slate-800/90 hover:bg-slate-700 border border-white/15 text-slate-200 flex items-center justify-center active:scale-90 transition cursor-pointer">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7" />
+          </svg>
+        </button>
+        <button id="turn-right-btn" title="Turn Right 45° (D / Right Arrow)" class="w-10 h-10 rounded-xl bg-slate-800/90 hover:bg-slate-700 border border-white/15 text-slate-200 flex items-center justify-center active:scale-90 transition cursor-pointer">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7" />
+          </svg>
+        </button>
+      </div>
+
+      <div class="hidden sm:flex flex-col text-[11px] text-slate-300 leading-snug max-w-[140px] pl-1">
+        <span class="font-semibold text-white">Move & Look</span>
+        <span class="text-slate-400">Drag panorama or use arrows / WASD to walk down the street.</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- Interactive Google-Style Guess Mini-Map -->
+  <div id="minimap-wrapper">
+    <!-- Mini-map Header Controls -->
+    <div class="px-3 py-1.5 bg-slate-900 border-b border-white/10 flex items-center justify-between text-xs shrink-0">
+      <span class="font-semibold text-slate-300 flex items-center gap-1.5 truncate">
+        <svg class="w-3.5 h-3.5 text-rose-500 shrink-0" fill="currentColor" viewBox="0 0 20 20">
+          <path fill-rule="evenodd" d="M5.05 4.05a7 7 0 119.9 9.9L10 18.9l-4.95-4.95a7 7 0 010-9.9zM10 11a2 2 0 100-4 2 2 0 000 4z" clip-rule="evenodd" />
+        </svg>
+        <span id="pin-status">Click map to pin • Zoom for streets</span>
+      </span>
+      <div class="flex items-center gap-1.5 shrink-0">
+        <button id="map-style-btn" class="text-slate-200 hover:text-white px-2 py-0.5 rounded bg-white/10 hover:bg-white/20 transition cursor-pointer" title="Toggle Map / Terrain Style">
+          Map
+        </button>
+        <button id="toggle-map-size" class="text-slate-300 hover:text-white px-2 py-0.5 rounded bg-white/10 hover:bg-white/20 transition cursor-pointer" title="Toggle map size">
+          Expand
+        </button>
+      </div>
+    </div>
+
+    <!-- Custom Interactive Google-Style World & Street Map Canvas -->
+    <div id="map-canvas-container">
+      <canvas id="guess-map-canvas"></canvas>
+
+      <!-- Google Maps-style floating bottom-right +/- Zoom Stack -->
+      <div class="absolute bottom-2.5 right-2.5 flex flex-col bg-white rounded-md shadow-md border border-slate-300 overflow-hidden z-10">
+        <button id="zoom-in-btn" class="w-7 h-7 text-slate-700 hover:bg-slate-100 active:bg-slate-200 font-bold text-base flex items-center justify-center border-b border-slate-200 cursor-pointer" title="Zoom In">+</button>
+        <button id="zoom-out-btn" class="w-7 h-7 text-slate-700 hover:bg-slate-100 active:bg-slate-200 font-bold text-base flex items-center justify-center cursor-pointer" title="Zoom Out">−</button>
+      </div>
+
+      <!-- Zoom Level / Street Indicator Badge -->
+      <div id="map-zoom-badge" class="absolute bottom-2.5 left-2.5 px-2 py-0.5 rounded bg-white/90 text-slate-700 text-[10px] font-medium shadow-sm pointer-events-none">
+        World View
+      </div>
+    </div>
+
+    <!-- Submit Guess Button -->
+    <button id="guess-btn" disabled class="w-full py-2.5 px-4 font-display font-bold text-sm uppercase tracking-wider transition flex items-center justify-center gap-2 bg-slate-800 text-slate-400 cursor-not-allowed shrink-0">
+      <span>Click Map to Place Pin</span>
+    </button>
+  </div>
+
+  <!-- Round Result Overlay Modal -->
+  <div id="round-modal" class="hidden fixed inset-0 z-40 bg-slate-950/85 backdrop-blur-md flex items-center justify-center p-4">
+    <div class="bg-slate-900 border border-white/15 rounded-3xl max-w-xl w-full p-6 shadow-2xl space-y-4">
+      <div class="flex items-start justify-between gap-4">
+        <div>
+          <span id="res-round-badge" class="inline-block px-2.5 py-0.5 rounded-full text-[11px] font-bold uppercase tracking-wider bg-sky-500/20 text-sky-300 mb-1">
+            Round 1 Result
+          </span>
+          <h2 id="res-location-name" class="font-display font-bold text-2xl text-white">Location</h2>
+          <p id="res-location-fact" class="text-xs text-slate-400 mt-0.5">Fact</p>
+        </div>
+        <div class="text-right shrink-0">
+          <div class="text-xs uppercase tracking-wider text-slate-400 font-semibold">Points</div>
+          <div id="res-points" class="font-display font-bold text-3xl text-emerald-400">+0</div>
+        </div>
+      </div>
+
+      <!-- Result Comparison World Map -->
+      <div id="result-map-container">
+        <canvas id="result-map-canvas"></canvas>
+      </div>
+
+      <!-- Legend & Distance -->
+      <div class="space-y-2">
+        <div class="flex items-center justify-between text-xs text-slate-400">
+          <div class="flex items-center gap-4">
+            <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-rose-500 inline-block"></span> Your Guess</span>
+            <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-emerald-500 inline-block"></span> Target Location</span>
+          </div>
+          <span class="text-sm font-medium text-slate-200">Distance: <strong id="res-distance" class="font-display text-white">0 km</strong></span>
+        </div>
+        <div class="w-full h-3 bg-slate-800 rounded-full overflow-hidden">
+          <div id="res-score-bar" class="h-full bg-gradient-to-r from-emerald-500 to-sky-400 rounded-full transition-all duration-500" style="width: 0%"></div>
+        </div>
+      </div>
+
+      <button id="next-round-btn" class="w-full py-3.5 rounded-2xl bg-emerald-500 hover:bg-emerald-400 active:scale-[0.99] text-slate-950 font-display font-bold text-base uppercase tracking-wider shadow-lg shadow-emerald-500/25 transition cursor-pointer">
+        Next Round →
+      </button>
+    </div>
+  </div>
+
+  <!-- Final Summary Modal -->
+  <div id="summary-modal" class="hidden fixed inset-0 z-50 bg-slate-950/90 backdrop-blur-md flex items-center justify-center p-4">
+    <div class="bg-slate-900 border border-white/15 rounded-3xl max-w-lg w-full p-6 shadow-2xl space-y-5">
+      <div class="text-center space-y-1">
+        <div class="inline-block px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wider bg-emerald-500/20 text-emerald-300">
+          Expedition Complete
+        </div>
+        <h2 class="font-display font-bold text-3xl text-white">Final Score</h2>
+        <div id="final-total-score" class="font-display font-extrabold text-5xl text-transparent bg-clip-text bg-gradient-to-r from-emerald-400 to-sky-400 py-1">
+          0 / 25,000
+        </div>
+        <p id="final-rank-label" class="text-sm text-slate-300 font-medium">Master Cartographer</p>
+      </div>
+
+      <div id="final-breakdown" class="space-y-2 max-h-60 overflow-y-auto pr-1"></div>
+
+      <button id="play-again-btn" class="w-full py-3.5 rounded-2xl bg-sky-500 hover:bg-sky-400 active:scale-[0.99] text-slate-950 font-display font-bold text-base uppercase tracking-wider shadow-lg shadow-sky-500/25 transition cursor-pointer">
+        Play New 5-Round Game
+      </button>
+    </div>
+  </div>
+
+  <script>
+    // =========================================================================
+    // 1. VERIFIED GOOGLE STREET VIEW LOCATIONS (Directly on walkable roads)
+    // =========================================================================
+    const LOCATION_POOL = [
+      {
+        name: "Shibuya Crossing, Tokyo, Japan",
+        lat: 35.6595,
+        lng: 139.7004,
+        heading: 45,
+        pitch: 5,
+        clue: "East Asia • Left-hand traffic • Neon kanji billboards",
+        fact: "One of the busiest pedestrian scrambles in the world outside Shibuya Station."
+      },
+      {
+        name: "Reykjavik Old Harbour, Iceland",
+        lat: 64.1512,
+        lng: -21.9426,
+        heading: 130,
+        pitch: 0,
+        clue: "Nordic Island • Corrugated metal houses • Subarctic Atlantic coast",
+        fact: "Iceland's capital sits on Faxaflói bay with views of Mount Esja."
+      },
+      {
+        name: "Times Square, New York City, USA",
+        lat: 40.7580,
+        lng: -73.9855,
+        heading: 180,
+        pitch: 12,
+        clue: "North America • Yellow cabs • Dense Broadway digital signage",
+        fact: "Located at the junction of Broadway and Seventh Avenue in Midtown Manhattan."
+      },
+      {
+        name: "Avenida de Mayo, Buenos Aires, Argentina",
+        lat: -34.6085,
+        lng: -58.3732,
+        heading: 90,
+        pitch: 5,
+        clue: "South America • Spanish signage • Wide European-style boulevards",
+        fact: "Historic main avenue connecting Plaza de Mayo and Congressional Plaza."
+      },
+      {
+        name: "Long Street, Cape Town, South Africa",
+        lat: -33.9249,
+        lng: 18.4182,
+        heading: 210,
+        pitch: 8,
+        clue: "Southern Hemisphere • Left-hand traffic • Dramatic flat-topped mountain",
+        fact: "Vibrant historic street beneath Table Mountain near the southwestern tip of Africa."
+      },
+      {
+        name: "Corso Vittorio Emanuele II, Milan, Italy",
+        lat: 45.4648,
+        lng: 9.1936,
+        heading: 250,
+        pitch: 10,
+        clue: "Southern Europe • Gothic marble spires • Italian storefronts",
+        fact: "Major pedestrian avenue leading directly into Milan's Piazza del Duomo."
+      },
+      {
+        name: "George Street, Sydney, Australia",
+        lat: -33.8615,
+        lng: 151.2089,
+        heading: 30,
+        pitch: 5,
+        clue: "Oceania • Left-hand traffic • Harbour Bridge & sandstone buildings",
+        fact: "Australia's oldest street running through The Rocks toward Circular Quay."
+      },
+      {
+        name: "Skeppsbron, Gamla Stan, Stockholm, Sweden",
+        lat: 59.3251,
+        lng: 18.0748,
+        heading: 190,
+        pitch: 5,
+        clue: "Scandinavia • Waterfront quayside • Ochre & terracotta Nordic facades",
+        fact: "Historic waterfront avenue along the eastern edge of Stockholm's old town."
+      },
+      {
+        name: "Avenida 5 de Mayo, Mexico City, Mexico",
+        lat: 19.4342,
+        lng: -99.1365,
+        heading: 100,
+        pitch: 5,
+        clue: "North America • Spanish signage • Grand colonial stone architecture",
+        fact: "Historic avenue leading directly into Mexico City's Zócalo main square."
+      },
+      {
+        name: "Marina Boulevard, Singapore",
+        lat: 1.2799,
+        lng: 103.8545,
+        heading: 45,
+        pitch: 10,
+        clue: "Southeast Asia • Tropical greenery • Futuristic skyline & left-hand traffic",
+        fact: "Singapore's iconic waterfront boulevard surrounded by modern skyscrapers."
+      },
+      {
+        name: "Pařížská Street, Prague, Czechia",
+        lat: 50.0892,
+        lng: 14.4195,
+        heading: 165,
+        pitch: 8,
+        clue: "Central Europe • Art Nouveau facades • Czech language signs",
+        fact: "Tree-lined avenue running into Prague's historic Old Town Square."
+      },
+      {
+        name: "Banff Avenue, Alberta, Canada",
+        lat: 51.1784,
+        lng: -115.5708,
+        heading: 15,
+        pitch: 8,
+        clue: "North America • Canadian flags • Towering Rocky Mountain peaks",
+        fact: "Main thoroughfare inside Banff National Park surrounded by the Canadian Rockies."
+      },
+      {
+        name: "Rua Augusta, Lisbon, Portugal",
+        lat: 38.7115,
+        lng: -9.1367,
+        heading: 180,
+        pitch: 5,
+        clue: "Iberian Peninsula • Patterned limestone sidewalks • Triumphal arch",
+        fact: "Lisbon's pedestrian street connecting Rossio Square to Praça do Comércio."
+      },
+      {
+        name: "Shotover Street, Queenstown, New Zealand",
+        lat: -45.0312,
+        lng: 168.6606,
+        heading: 180,
+        pitch: 5,
+        clue: "Oceania • Left-hand traffic • Alpine lake & Southern Alps",
+        fact: "Lively mountain resort street beside Lake Wakatipu on New Zealand's South Island."
+      },
+      {
+        name: "Divanyolu Street, Istanbul, Turkey",
+        lat: 41.0076,
+        lng: 28.9744,
+        heading: 85,
+        pitch: 10,
+        clue: "Transcontinental • Turkish signage • Historic domes, trams & minarets",
+        fact: "Historic imperial avenue passing through Istanbul's Sultanahmet district."
+      }
+    ];
+
+    // =========================================================================
+    // 2. CONTINENTS, ISLANDS, COUNTRIES, HIGHWAYS & DETAILED CITY STREET DATA
+    // =========================================================================
+    const WORLD_LANDMASSES = [
+      // North America
+      [[-168,65],[-162,70],[-150,70],[-136,69],[-125,70],[-110,68],[-95,69],[-82,66],[-78,62],[-64,60],[-55,52],[-60,46],[-67,45],[-70,41],[-75,38],[-76,35],[-81,31],[-80,25],[-82,25],[-83,29],[-90,29],[-97,26],[-97,21],[-92,18],[-87,21],[-87,18],[-83,15],[-83,10],[-78,8],[-80,9],[-85,11],[-92,14],[-100,17],[-105,20],[-109,25],[-112,31],[-114,29],[-110,23],[-112,25],[-115,30],[-118,34],[-122,37],[-124,42],[-124,48],[-130,54],[-138,59],[-148,61],[-152,58],[-162,55],[-166,60],[-168,65]],
+      // Greenland
+      [[-44,60],[-51,63],[-54,68],[-58,74],[-68,77],[-60,81],[-40,83],[-22,82],[-18,76],[-22,70],[-34,66],[-44,60]],
+      // Cuba & Hispaniola
+      [[-85,22],[-79,23],[-74,20],[-78,20],[-85,22]],
+      [[-74,19],[-69,19],[-69,18],[-74,18],[-74,19]],
+      // Iceland
+      [[-24,64],[-22,66],[-14,66],[-14,64],[-24,64]],
+      // UK & Ireland
+      [[-6,50],[-5,55],[-3,58],[-2,57],[1,53],[1,51],[-6,50]],
+      [[-10,52],[-8,55],[-6,54],[-7,52],[-10,52]],
+      // South America
+      [[-78,9],[-75,11],[-71,12],[-62,10],[-52,5],[-48,0],[-42,-3],[-35,-6],[-35,-10],[-39,-15],[-41,-22],[-48,-26],[-53,-33],[-58,-38],[-63,-41],[-66,-47],[-68,-54],[-73,-53],[-75,-46],[-73,-38],[-71,-30],[-70,-18],[-76,-14],[-81,-5],[-80,1],[-78,9]],
+      // Continental Europe
+      [[-9,37],[-9,43],[-2,43],[-4,48],[2,51],[5,53],[9,54],[8,57],[11,58],[10,55],[14,54],[19,55],[24,57],[28,60],[22,60],[21,64],[25,65],[20,63],[17,59],[13,56],[11,59],[5,59],[5,62],[12,66],[18,69],[28,71],[32,69],[40,67],[44,68],[58,69],[60,55],[52,51],[48,46],[39,45],[35,46],[30,46],[28,42],[26,40],[23,37],[20,40],[14,45],[12,44],[16,41],[18,40],[15,38],[13,41],[9,44],[5,43],[3,42],[-1,37],[-6,36],[-9,37]],
+      // Africa
+      [[-17,15],[-16,21],[-13,27],[-6,35],[3,37],[10,37],[11,33],[20,32],[25,31],[32,31],[34,28],[39,21],[43,12],[51,12],[49,5],[41,-2],[40,-10],[35,-18],[35,-24],[31,-30],[26,-34],[18,-34],[16,-28],[14,-22],[12,-15],[12,-6],[9,0],[9,4],[3,6],[-4,5],[-8,4],[-13,9],[-17,15]],
+      // Madagascar
+      [[44,-25],[47,-25],[50,-15],[49,-12],[46,-16],[44,-25]],
+      // Asia & Middle East
+      [[26,41],[35,42],[41,41],[36,36],[35,32],[33,28],[43,13],[54,17],[59,22],[56,26],[51,29],[48,30],[50,28],[56,27],[62,25],[68,24],[72,20],[77,8],[80,13],[85,20],[89,22],[92,21],[98,16],[99,8],[103,1],[104,10],[109,12],[106,18],[108,21],[114,22],[119,25],[122,31],[120,35],[122,39],[126,38],[129,35],[129,38],[131,43],[135,44],[140,51],[138,55],[143,59],[155,59],[162,56],[160,51],[156,51],[163,60],[172,61],[179,66],[170,69],[150,71],[130,72],[110,74],[90,75],[73,72],[60,69],[58,55],[52,51],[48,46],[40,44],[35,42],[26,41]],
+      // Japan (Honshu & Hokkaido)
+      [[130,31],[134,34],[137,35],[140,36],[141,41],[139,40],[136,36],[131,34],[130,31]],
+      [[140,42],[145,43],[144,45],[141,45],[140,42]],
+      // Taiwan & Philippines
+      [[120,22],[122,25],[121,25],[120,22]],
+      [[120,14],[122,18],[124,13],[126,7],[122,6],[120,14]],
+      // Sumatra, Java, Borneo, Sulawesi, New Guinea
+      [[95,5],[99,3],[105,-5],[103,-6],[98,0],[95,5]],
+      [[106,-6],[114,-7],[114,-8],[106,-7],[106,-6]],
+      [[109,1],[115,5],[118,5],[117,-3],[111,-3],[109,1]],
+      [[119,-5],[122,-4],[125,1],[120,1],[119,-5]],
+      [[131,-1],[141,-3],[148,-7],[150,-10],[146,-9],[141,-8],[135,-4],[131,-1]],
+      // Sri Lanka
+      [[80,6],[82,7],[81,9],[80,9],[80,6]],
+      // Australia
+      [[114,-22],[122,-18],[127,-14],[131,-12],[136,-12],[136,-15],[141,-17],[142,-11],[145,-15],[149,-21],[153,-27],[151,-34],[149,-37],[144,-38],[139,-35],[136,-35],[131,-32],[124,-34],[118,-35],[115,-34],[114,-26],[114,-22]],
+      // Tasmania
+      [[145,-41],[148,-41],[147,-43],[145,-43],[145,-41]],
+      // New Zealand (North & South Islands)
+      [[173,-35],[178,-38],[175,-41],[174,-39],[173,-35]],
+      [[167,-46],[171,-46],[174,-41],[172,-41],[167,-46]]
+    ];
+
+    // Country & Major Administrative Borders (Google Maps subtle grey borders)
+    const COUNTRY_BORDERS = [
+      // US - Canada border
+      [[-123,49],[-95,49],[-89,48],[-83,46],[-75,45],[-71,45],[-67,45]],
+      // US - Mexico border
+      [[-117,32.5],[-111,31.3],[-106.5,31.8],[-101,29.8],[-97.2,26]],
+      // Brazil borders
+      [[-70,-11],[-60,-10],[-58,-18],[-54,-25],[-53,-33]],
+      [[-70,1],[-64,4],[-60,4],[-52,4]],
+      // Western Europe borders
+      [[-8,42],[-7,37]], // Portugal-Spain
+      [[-2,43],[3,42.5]], // Spain-France
+      [[2.5,51],[6,49.5],[7.5,49],[7.5,47.5],[6,46],[7,44]], // France-Belgium/Germany/Swiss/Italy
+      [[6,53.5],[7.5,51],[10,54.8]], // NL-Germany-Denmark
+      [[10,47.5],[13,47.5],[15,48.8],[12.5,50.5],[14.5,51],[14,54]], // Germany-Austria-Czechia-Poland
+      [[11,59],[12,61],[14,64],[18,68]], // Norway-Sweden
+      [[20,64],[24,66],[29,69],[30,60]], // Sweden-Finland-Russia
+      // Major Asian borders
+      [[75,35],[88,28],[97,28],[98,24],[108,21.5]], // China-India-SE Asia
+      [[55,45],[70,42],[80,43],[87,49],[115,49],[130,48]], // Russia-Kazakhstan-Mongolia-China
+      // Australia state borders
+      [[129,-15],[129,-31]],
+      [[138,-26],[138,-38]],
+      [[141,-26],[141,-38]],
+      [[141,-29],[153,-28]]
+    ];
+
+    // Major Transcontinental & Regional Highways (Google Maps orange/yellow motorways)
+    const MAJOR_HIGHWAYS = [
+      // US Interstates
+      { label: "I-95", pts: [[-80.2,25.8],[-81.4,30.3],[-77.4,37.5],[-74.0,40.7],[-71.0,42.3]] },
+      { label: "I-80", pts: [[-122.4,37.8],[-111.9,40.7],[-104.9,41.1],[-96.0,41.2],[-87.6,41.8],[-74.0,40.7]] },
+      { label: "I-10", pts: [[-118.2,34.0],[-112.0,33.4],[-106.4,31.8],[-95.3,29.7],[-81.6,30.3]] },
+      { label: "Trans-Canada 1", pts: [[-123.1,49.2],[-115.5,51.1],[-114.0,51.0],[-104.6,50.4],[-97.1,49.9],[-79.4,43.6],[-73.5,45.5]] },
+      // Mexico & South America
+      { label: "MEX-45", pts: [[-106.4,31.7],[-103.3,20.6],[-99.1,19.4]] },
+      { label: "RN-9", pts: [[-58.4,-34.6],[-60.6,-32.9],[-64.2,-31.4],[-65.4,-24.8]] },
+      { label: "BR-116", pts: [[-38.5,-3.7],[-43.2,-22.9],[-46.6,-23.5],[-51.2,-30.0]] },
+      // Europe E-Roads
+      { label: "A6 / E15", pts: [[2.3,48.8],[4.8,45.7],[5.3,43.3],[2.1,41.4],[-3.7,40.4]] },
+      { label: "A1 / E35", pts: [[4.9,52.3],[6.9,50.9],[8.6,50.1],[8.5,47.3],[9.1,45.4],[12.5,41.9]] },
+      { label: "E4", pts: [[13.0,55.6],[18.0,59.3],[17.1,60.6],[20.2,63.8]] },
+      { label: "D1 / E50", pts: [[14.4,50.0],[16.6,49.2],[17.1,48.1],[19.0,47.5]] },
+      { label: "O-4", pts: [[28.9,41.0],[32.8,39.9],[35.3,37.0]] },
+      // Africa & Middle East
+      { label: "N1", pts: [[18.4,-33.9],[26.2,-29.1],[28.0,-26.2]] },
+      { label: "M15", pts: [[31.2,30.0],[35.5,33.9],[46.7,24.7],[55.2,25.2]] },
+      // Asia & Oceania
+      { label: "NH-48", pts: [[77.2,28.6],[72.8,19.0],[77.6,12.9],[80.2,13.0]] },
+      { label: "G4", pts: [[116.4,39.9],[114.3,30.6],[113.2,23.1]] },
+      { label: "Tomei E1", pts: [[139.7,35.6],[136.9,35.1],[135.5,34.7]] },
+      { label: "M31 / Hume", pts: [[151.2,-33.8],[149.1,-35.3],[144.9,-37.8]] },
+      { label: "SH-1", pts: [[174.7,-36.8],[174.7,-41.3],[172.6,-43.5],[168.6,-45.0]] }
+    ];
+
+    // Country & Ocean Map Labels
+    const COUNTRY_LABELS = [
+      { name: "CANADA", lat: 56.5, lng: -106.0, minZoom: 1.0, maxZoom: 4.5 },
+      { name: "UNITED STATES", lat: 39.5, lng: -98.5, minZoom: 1.0, maxZoom: 4.8 },
+      { name: "MEXICO", lat: 23.5, lng: -102.0, minZoom: 1.2, maxZoom: 5.0 },
+      { name: "BRAZIL", lat: -10.5, lng: -53.0, minZoom: 1.0, maxZoom: 4.8 },
+      { name: "ARGENTINA", lat: -34.5, lng: -64.5, minZoom: 1.2, maxZoom: 5.0 },
+      { name: "UNITED KINGDOM", lat: 54.0, lng: -2.5, minZoom: 1.8, maxZoom: 6.0 },
+      { name: "FRANCE", lat: 46.8, lng: 2.3, minZoom: 1.8, maxZoom: 6.0 },
+      { name: "SPAIN", lat: 40.2, lng: -3.7, minZoom: 1.8, maxZoom: 6.0 },
+      { name: "PORTUGAL", lat: 39.6, lng: -8.1, minZoom: 2.4, maxZoom: 7.0 },
+      { name: "GERMANY", lat: 51.1, lng: 10.4, minZoom: 1.8, maxZoom: 6.0 },
+      { name: "ITALY", lat: 43.2, lng: 12.5, minZoom: 1.8, maxZoom: 6.0 },
+      { name: "SWEDEN", lat: 62.5, lng: 15.5, minZoom: 1.8, maxZoom: 6.0 },
+      { name: "CZECHIA", lat: 49.8, lng: 15.4, minZoom: 2.5, maxZoom: 7.0 },
+      { name: "RUSSIA", lat: 61.5, lng: 92.0, minZoom: 1.0, maxZoom: 4.5 },
+      { name: "TURKEY", lat: 39.0, lng: 35.2, minZoom: 1.8, maxZoom: 6.0 },
+      { name: "EGYPT", lat: 26.8, lng: 30.8, minZoom: 1.6, maxZoom: 5.5 },
+      { name: "NIGERIA", lat: 9.5, lng: 8.0, minZoom: 1.8, maxZoom: 5.5 },
+      { name: "SOUTH AFRICA", lat: -29.5, lng: 24.5, minZoom: 1.4, maxZoom: 5.5 },
+      { name: "INDIA", lat: 22.0, lng: 79.0, minZoom: 1.2, maxZoom: 5.0 },
+      { name: "CHINA", lat: 35.5, lng: 104.0, minZoom: 1.0, maxZoom: 4.8 },
+      { name: "JAPAN", lat: 36.5, lng: 138.2, minZoom: 1.6, maxZoom: 6.0 },
+      { name: "INDONESIA", lat: -2.0, lng: 114.0, minZoom: 1.5, maxZoom: 5.5 },
+      { name: "AUSTRALIA", lat: -25.0, lng: 134.0, minZoom: 1.0, maxZoom: 4.8 },
+      { name: "NEW ZEALAND", lat: -42.5, lng: 172.5, minZoom: 1.6, maxZoom: 6.0 },
+      { name: "ICELAND", lat: 65.0, lng: -18.5, minZoom: 1.8, maxZoom: 6.5 }
+    ];
+
+    const WATER_LABELS = [
+      { name: "North Atlantic Ocean", lat: 31.0, lng: -41.0 },
+      { name: "South Atlantic Ocean", lat: -24.0, lng: -16.0 },
+      { name: "North Pacific Ocean", lat: 26.0, lng: -158.0 },
+      { name: "South Pacific Ocean", lat: -26.0, lng: -125.0 },
+      { name: "Indian Ocean", lat: -18.0, lng: 76.0 },
+      { name: "Mediterranean Sea", lat: 35.5, lng: 17.5 }
+    ];
+
+    // Major World Cities (Visible from regional zoom onward)
+    const REFERENCE_CITIES = [
+      { name: "New York", lat: 40.758, lng: -73.985, tier: 1 },
+      { name: "Los Angeles", lat: 34.052, lng: -118.243, tier: 1 },
+      { name: "Chicago", lat: 41.878, lng: -87.629, tier: 2 },
+      { name: "Toronto", lat: 43.653, lng: -79.383, tier: 2 },
+      { name: "Banff", lat: 51.178, lng: -115.570, tier: 2 },
+      { name: "Mexico City", lat: 19.434, lng: -99.136, tier: 1 },
+      { name: "São Paulo", lat: -23.550, lng: -46.633, tier: 1 },
+      { name: "Buenos Aires", lat: -34.608, lng: -58.373, tier: 1 },
+      { name: "London", lat: 51.507, lng: -0.127, tier: 1 },
+      { name: "Paris", lat: 48.856, lng: 2.352, tier: 1 },
+      { name: "Madrid", lat: 40.416, lng: -3.703, tier: 2 },
+      { name: "Lisbon", lat: 38.711, lng: -9.136, tier: 1 },
+      { name: "Berlin", lat: 52.520, lng: 13.405, tier: 1 },
+      { name: "Prague", lat: 50.089, lng: 14.419, tier: 1 },
+      { name: "Milan", lat: 45.464, lng: 9.193, tier: 1 },
+      { name: "Rome", lat: 41.902, lng: 12.496, tier: 2 },
+      { name: "Stockholm", lat: 59.325, lng: 18.074, tier: 1 },
+      { name: "Reykjavik", lat: 64.151, lng: -21.942, tier: 1 },
+      { name: "Istanbul", lat: 41.007, lng: 28.974, tier: 1 },
+      { name: "Cairo", lat: 30.044, lng: 31.235, tier: 1 },
+      { name: "Lagos", lat: 6.524, lng: 3.379, tier: 2 },
+      { name: "Cape Town", lat: -33.924, lng: 18.418, tier: 1 },
+      { name: "Moscow", lat: 55.755, lng: 37.617, tier: 1 },
+      { name: "Dubai", lat: 25.204, lng: 55.270, tier: 2 },
+      { name: "Mumbai", lat: 19.076, lng: 72.877, tier: 1 },
+      { name: "New Delhi", lat: 28.613, lng: 77.209, tier: 2 },
+      { name: "Singapore", lat: 1.279, lng: 103.854, tier: 1 },
+      { name: "Beijing", lat: 39.904, lng: 116.407, tier: 1 },
+      { name: "Shanghai", lat: 31.230, lng: 121.473, tier: 2 },
+      { name: "Seoul", lat: 37.566, lng: 126.978, tier: 2 },
+      { name: "Tokyo", lat: 35.659, lng: 139.700, tier: 1 },
+      { name: "Sydney", lat: -33.861, lng: 151.208, tier: 1 },
+      { name: "Melbourne", lat: -37.813, lng: 144.963, tier: 2 },
+      { name: "Queenstown", lat: -45.031, lng: 168.660, tier: 1 },
+      { name: "Auckland", lat: -36.848, lng: 174.763, tier: 2 }
+    ];
+
+    // Detailed City Street Grids & Street Names (Rendered when zoomed in!)
+    const CITY_STREET_NETWORKS = [
+      {
+        city: "Tokyo (Shibuya)",
+        lat: 35.6595,
+        lng: 139.7004,
+        parks: [
+          { name: "Yoyogi Park", lat: 35.6715, lng: 139.6948, rLat: 0.0045, rLng: 0.0055 }
+        ],
+        streets: [
+          { name: "Dogenzaka", major: true, pts: [[139.6935,35.6562],[139.7004,35.6595],[139.7065,35.6620]] },
+          { name: "Meiji-dori Ave", major: true, pts: [[139.7022,35.6510],[139.7012,35.6595],[139.7032,35.6685]] },
+          { name: "Koen-dori", major: false, pts: [[139.7004,35.6595],[139.6992,35.6645],[139.6975,35.6685]] },
+          { name: "Bunkamura-dori", major: false, pts: [[139.7004,35.6595],[139.6960,35.6605],[139.6920,35.6612]] },
+          { name: "Roppongi-dori", major: true, pts: [[139.7012,35.6585],[139.7095,35.6598],[139.7180,35.6615]] }
+        ]
+      },
+      {
+        city: "New York (Midtown)",
+        lat: 40.7580,
+        lng: -73.9855,
+        parks: [
+          { name: "Bryant Park", lat: 40.7536, lng: -73.9832, rLat: 0.0014, rLng: 0.0022 },
+          { name: "Central Park", lat: 40.7720, lng: -73.9730, rLat: 0.0070, rLng: 0.0065 }
+        ],
+        streets: [
+          { name: "Broadway", major: true, pts: [[-73.9885,40.7485],[-73.9855,40.7580],[-73.9822,40.7680]] },
+          { name: "7th Ave", major: true, pts: [[-73.9895,40.7495],[-73.9852,40.7582],[-73.9808,40.7675]] },
+          { name: "5th Ave", major: true, pts: [[-73.9830,40.7490],[-73.9785,40.7580],[-73.9740,40.7670]] },
+          { name: "W 42nd St", major: true, pts: [[-73.9960,40.7595],[-73.9865,40.7558],[-73.9760,40.7518]] },
+          { name: "W 47th St", major: false, pts: [[-73.9940,40.7625],[-73.9850,40.7588],[-73.9750,40.7550]] },
+          { name: "W 34th St", major: true, pts: [[-73.9985,40.7545],[-73.9885,40.7505],[-73.9780,40.7465]] }
+        ]
+      },
+      {
+        city: "Reykjavik",
+        lat: 64.1512,
+        lng: -21.9426,
+        parks: [
+          { name: "Hljómskálagarður", lat: 64.1425, lng: -21.9410, rLat: 0.0025, rLng: 0.0045 }
+        ],
+        streets: [
+          { name: "Geirsgata", major: true, pts: [[-21.9520,64.1525],[-21.9426,64.1512],[-21.9330,64.1492]] },
+          { name: "Laugavegur", major: true, pts: [[-21.9390,64.1465],[-21.9280,64.1455],[-21.9140,64.1445]] },
+          { name: "Sæbraut", major: true, pts: [[-21.9340,64.1495],[-21.9180,64.1480],[-21.9000,64.1465]] },
+          { name: "Hafnarstræti", major: false, pts: [[-21.9450,64.1490],[-21.9380,64.1482]] }
+        ]
+      },
+      {
+        city: "Buenos Aires",
+        lat: -34.6085,
+        lng: -58.3732,
+        parks: [
+          { name: "Plaza de Mayo", lat: -34.6083, lng: -58.3712, rLat: 0.0012, rLng: 0.0018 }
+        ],
+        streets: [
+          { name: "Av. de Mayo", major: true, pts: [[-58.3910,-34.6092],[-58.3732,-34.6085],[-58.3705,-34.6083]] },
+          { name: "Av. 9 de Julio", major: true, pts: [[-58.3816,-34.5960],[-58.3816,-34.6085],[-58.3816,-34.6210]] },
+          { name: "Av. Corrientes", major: true, pts: [[-58.3940,-34.6040],[-58.3816,-34.6038],[-58.3690,-34.6035]] },
+          { name: "Calle Florida", major: false, pts: [[-58.3752,-34.5970],[-58.3752,-34.6085]] }
+        ]
+      },
+      {
+        city: "Cape Town",
+        lat: -33.9249,
+        lng: 18.4182,
+        parks: [
+          { name: "Company's Garden", lat: -33.9275, lng: 18.4165, rLat: 0.0022, rLng: 0.0025 }
+        ],
+        streets: [
+          { name: "Long Street", major: true, pts: [[18.4235,-33.9185],[18.4182,-33.9249],[18.4130,-33.9315]] },
+          { name: "Strand Street", major: true, pts: [[18.4135,-33.9175],[18.4210,-33.9210],[18.4290,-33.9245]] },
+          { name: "Buitengracht St", major: true, pts: [[18.4210,-33.9155],[18.4145,-33.9240],[18.4085,-33.9325]] },
+          { name: "Adderley St", major: false, pts: [[18.4265,-33.9170],[18.4215,-33.9235]] }
+        ]
+      },
+      {
+        city: "Milan",
+        lat: 45.4648,
+        lng: 9.1936,
+        parks: [
+          { name: "Parco Sempione", lat: 45.4725, lng: 9.1775, rLat: 0.0032, rLng: 0.0045 }
+        ],
+        streets: [
+          { name: "Corso Vittorio Emanuele II", major: true, pts: [[9.1905,45.4642],[9.1936,45.4648],[9.1975,45.4662]] },
+          { name: "Via Torino", major: true, pts: [[9.1895,45.4638],[9.1865,45.4605],[9.1830,45.4570]] },
+          { name: "Via Dante", major: false, pts: [[9.1875,45.4655],[9.1835,45.4680],[9.1800,45.4702]] },
+          { name: "Corso Buenos Aires", major: true, pts: [[9.2050,45.4745],[9.2120,45.4810],[9.2180,45.4865]] }
+        ]
+      },
+      {
+        city: "Sydney",
+        lat: -33.8615,
+        lng: 151.2089,
+        parks: [
+          { name: "Royal Botanic Garden", lat: -33.8645, lng: 151.2165, rLat: 0.0035, rLng: 0.0040 }
+        ],
+        streets: [
+          { name: "George Street", major: true, pts: [[151.2089,-33.8580],[151.2089,-33.8615],[151.2072,-33.8720]] },
+          { name: "Pitt Street", major: false, pts: [[151.2102,-33.8615],[151.2098,-33.8715]] },
+          { name: "Bradfield Hwy", major: true, pts: [[151.2065,-33.8595],[151.2105,-33.8520],[151.2125,-33.8450]] },
+          { name: "Macquarie St", major: false, pts: [[151.2130,-33.8585],[151.2125,-33.8685]] }
+        ]
+      },
+      {
+        city: "Stockholm",
+        lat: 59.3251,
+        lng: 18.0748,
+        parks: [
+          { name: "Kungsträdgården", lat: 59.3310, lng: 18.0715, rLat: 0.0018, rLng: 0.0025 }
+        ],
+        streets: [
+          { name: "Skeppsbron", major: true, pts: [[18.0738,59.3275],[18.0748,59.3251],[18.0735,59.3220]] },
+          { name: "Västerlånggatan", major: false, pts: [[18.0695,59.3270],[18.0715,59.3230]] },
+          { name: "Vasagatan", major: true, pts: [[18.0575,59.3335],[18.0615,59.3285]] },
+          { name: "Strandvägen", major: true, pts: [[18.0775,59.3325],[18.0910,59.3315]] }
+        ]
+      },
+      {
+        city: "Mexico City",
+        lat: 19.4342,
+        lng: -99.1365,
+        parks: [
+          { name: "Alameda Central", lat: 19.4356, lng: -99.1440, rLat: 0.0018, rLng: 0.0032 }
+        ],
+        streets: [
+          { name: "Av. 5 de Mayo", major: true, pts: [[-99.1405,19.4348],[-99.1365,19.4342],[-99.1335,19.4336]] },
+          { name: "Av. Juárez", major: true, pts: [[-99.1485,19.4355],[-99.1410,19.4348]] },
+          { name: "Eje Central Lázaro Cárdenas", major: true, pts: [[-99.1410,19.4420],[-99.1410,19.4345],[-99.1410,19.4260]] },
+          { name: "Paseo de la Reforma", major: true, pts: [[-99.1650,19.4270],[-99.1485,19.4355],[-99.1380,19.4430]] }
+        ]
+      },
+      {
+        city: "Singapore",
+        lat: 1.2799,
+        lng: 103.8545,
+        parks: [
+          { name: "Gardens by the Bay", lat: 1.2815, lng: 103.8636, rLat: 0.0032, rLng: 0.0038 }
+        ],
+        streets: [
+          { name: "Marina Boulevard", major: true, pts: [[103.8515,1.2775],[103.8545,1.2799],[103.8585,1.2835]] },
+          { name: "Bayfront Ave", major: true, pts: [[103.8575,1.2785],[103.8595,1.2830],[103.8615,1.2880]] },
+          { name: "Raffles Quay", major: false, pts: [[103.8510,1.2805],[103.8525,1.2845]] },
+          { name: "Orchard Road", major: true, pts: [[103.8310,1.3045],[103.8390,1.3010],[103.8455,1.2985]] }
+        ]
+      },
+      {
+        city: "Prague",
+        lat: 50.0892,
+        lng: 14.4195,
+        parks: [
+          { name: "Letná Park", lat: 50.0955, lng: 14.4165, rLat: 0.0025, rLng: 0.0055 }
+        ],
+        streets: [
+          { name: "Pařížská", major: true, pts: [[14.4182,50.0922],[14.4195,50.0892],[14.4205,50.0875]] },
+          { name: "Celetná", major: false, pts: [[14.4215,50.0872],[14.4275,50.0870]] },
+          { name: "Karlova", major: false, pts: [[14.4195,50.0865],[14.4145,50.0862]] },
+          { name: "Václavské náměstí", major: true, pts: [[14.4235,50.0840],[14.4295,50.0795]] }
+        ]
+      },
+      {
+        city: "Banff",
+        lat: 51.1784,
+        lng: -115.5708,
+        parks: [
+          { name: "Central Park", lat: 51.1748, lng: -115.5725, rLat: 0.0015, rLng: 0.0022 }
+        ],
+        streets: [
+          { name: "Banff Avenue", major: true, pts: [[-115.5718,51.1735],[-115.5708,51.1784],[-115.5685,51.1845]] },
+          { name: "Buffalo Street", major: false, pts: [[-115.5735,51.1748],[-115.5675,51.1748]] },
+          { name: "Wolf Street", major: false, pts: [[-115.5735,51.1785],[-115.5670,51.1785]] },
+          { name: "Trans-Canada Hwy", major: true, pts: [[-115.5880,51.1885],[-115.5650,51.1905],[-115.5450,51.1920]] }
+        ]
+      },
+      {
+        city: "Lisbon",
+        lat: 38.7115,
+        lng: -9.1367,
+        parks: [
+          { name: "Parque Eduardo VII", lat: 38.7285, lng: -9.1525, rLat: 0.0032, rLng: 0.0028 }
+        ],
+        streets: [
+          { name: "Rua Augusta", major: true, pts: [[-9.1378,38.7145],[-9.1367,38.7115],[-9.1358,38.7082]] },
+          { name: "Av. da Liberdade", major: true, pts: [[-9.1495,38.7250],[-9.1425,38.7165]] },
+          { name: "Rua da Prata", major: false, pts: [[-9.1365,38.7142],[-9.1345,38.7085]] },
+          { name: "Av. Ribeira das Naus", major: true, pts: [[-9.1445,38.7068],[-9.1355,38.7075]] }
+        ]
+      },
+      {
+        city: "Queenstown",
+        lat: -45.0312,
+        lng: 168.6606,
+        parks: [
+          { name: "Queenstown Gardens", lat: -45.0355, lng: 168.6625, rLat: 0.0022, rLng: 0.0032 }
+        ],
+        streets: [
+          { name: "Shotover Street", major: true, pts: [[168.6608,-45.0285],[168.6606,-45.0312],[168.6602,-45.0335]] },
+          { name: "Beach Street", major: false, pts: [[168.6585,-45.0322],[168.6625,-45.0328]] },
+          { name: "Camp Street", major: false, pts: [[168.6595,-45.0305],[168.6635,-45.0318]] },
+          { name: "Frankton Road", major: true, pts: [[168.6635,-45.0315],[168.6750,-45.0295],[168.6880,-45.0270]] }
+        ]
+      },
+      {
+        city: "Istanbul",
+        lat: 41.0076,
+        lng: 28.9744,
+        parks: [
+          { name: "Gülhane Park", lat: 41.0132, lng: 28.9815, rLat: 0.0025, rLng: 0.0030 }
+        ],
+        streets: [
+          { name: "Divanyolu Cd.", major: true, pts: [[28.9685,41.0092],[28.9744,41.0076],[28.9785,41.0068]] },
+          { name: "Kennedy Cd.", major: true, pts: [[28.9650,41.0025],[28.9790,41.0040],[28.9860,41.0110]] },
+          { name: "Ordu Cd.", major: true, pts: [[28.9580,41.0102],[28.9685,41.0092]] },
+          { name: "Alemdar Cd.", major: false, pts: [[28.9775,41.0075],[28.9785,41.0115]] }
+        ]
+      }
+    ];
+
+    // =========================================================================
+    // 3. GOOGLE MAPS-STYLE INTERACTIVE MERCATOR WORLD & STREET MAP ENGINE
+    // =========================================================================
+    class InteractiveWorldMap {
+      constructor(canvas, options = {}) {
+        this.canvas = canvas;
+        this.ctx = canvas.getContext('2d');
+        this.interactive = options.interactive !== false;
+        this.onPinPlaced = options.onPinPlaced || null;
+        this.onZoomChange = options.onZoomChange || null;
+
+        // Viewport state: centerLng (-180..180), centerLat (-80..80), zoom (1..1600)
+        this.centerLng = 10;
+        this.centerLat = 20;
+        this.zoom = 1.2;
+        this.mapStyle = 'roadmap'; // 'roadmap' (Google Maps light) | 'terrain'
+
+        this.guessPin = null;
+        this.actualPin = null;
+
+        // Dragging state
+        this.isDragging = false;
+        this.dragMoved = false;
+        this.lastPointerX = 0;
+        this.lastPointerY = 0;
+
+        this.resize();
+        if (this.interactive) {
+          this.bindEvents();
+        }
+      }
+
+      resize() {
+        const rect = this.canvas.parentElement.getBoundingClientRect();
+        const dpr = window.devicePixelRatio || 1;
+        this.width = Math.max(100, rect.width);
+        this.height = Math.max(100, rect.height);
+        this.canvas.width = this.width * dpr;
+        this.canvas.height = this.height * dpr;
+        this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        this.render();
+      }
+
+      latToMercatorY(lat) {
+        const clamped = Math.max(-82, Math.min(82, lat));
+        const rad = (clamped * Math.PI) / 180;
+        return Math.log(Math.tan(Math.PI / 4 + rad / 2));
+      }
+
+      mercatorYToLat(y) {
+        const lat = (2 * Math.atan(Math.exp(y)) - Math.PI / 2) * (180 / Math.PI);
+        return Math.max(-82, Math.min(82, lat));
+      }
+
+      latLngToScreen(lat, lng) {
+        const scale = (this.width / (2 * Math.PI)) * this.zoom;
+        const centerMercY = this.latToMercatorY(this.centerLat);
+        const pointMercY = this.latToMercatorY(lat);
+
+        let dLng = lng - this.centerLng;
+        while (dLng > 180) dLng -= 360;
+        while (dLng < -180) dLng += 360;
+
+        const x = this.width / 2 + ((dLng * Math.PI) / 180) * scale;
+        const y = this.height / 2 - (pointMercY - centerMercY) * scale;
+        return { x, y };
+      }
+
+      screenToLatLng(x, y) {
+        const scale = (this.width / (2 * Math.PI)) * this.zoom;
+        const centerMercY = this.latToMercatorY(this.centerLat);
+
+        const dLngRad = (x - this.width / 2) / scale;
+        let lng = this.centerLng + (dLngRad * 180) / Math.PI;
+        lng = ((((lng + 180) % 360) + 360) % 360) - 180;
+
+        const pointMercY = centerMercY - (y - this.height / 2) / scale;
+        const lat = this.mercatorYToLat(pointMercY);
+        return { lat, lng };
+      }
+
+      setZoom(newZoom, focusX = null, focusY = null) {
+        const clampedZoom = Math.max(1.0, Math.min(2500, newZoom));
+        if (focusX !== null && focusY !== null) {
+          const before = this.screenToLatLng(focusX, focusY);
+          this.zoom = clampedZoom;
+          const after = this.screenToLatLng(focusX, focusY);
+          this.centerLng += before.lng - after.lng;
+          this.centerLng = ((((this.centerLng + 180) % 360) + 360) % 360) - 180;
+          this.centerLat = Math.max(-75, Math.min(75, this.centerLat + (before.lat - after.lat)));
+        } else {
+          this.zoom = clampedZoom;
+        }
+        if (this.onZoomChange) this.onZoomChange(this.zoom);
+        this.render();
+      }
+
+      toggleStyle() {
+        this.mapStyle = this.mapStyle === 'roadmap' ? 'terrain' : 'roadmap';
+        this.render();
+        return this.mapStyle;
+      }
+
+      resetView() {
+        this.centerLng = 10;
+        this.centerLat = 20;
+        this.zoom = 1.2;
+        this.guessPin = null;
+        this.actualPin = null;
+        if (this.onZoomChange) this.onZoomChange(this.zoom);
+        this.render();
+      }
+
+      fitPoints(p1, p2) {
+        this.guessPin = p1;
+        this.actualPin = p2;
+
+        let dLng = p2.lng - p1.lng;
+        if (dLng > 180) dLng -= 360;
+        if (dLng < -180) dLng += 360;
+        this.centerLng = ((((p1.lng + dLng / 2 + 180) % 360) + 360) % 360) - 180;
+        this.centerLat = (p1.lat + p2.lat) / 2;
+
+        const spanLng = Math.max(0.03, Math.abs(dLng) * 1.65);
+        const spanMercY = Math.max(
+          0.0006,
+          Math.abs(this.latToMercatorY(p2.lat) - this.latToMercatorY(p1.lat)) * 1.75
+        );
+
+        const zoomX = (2 * Math.PI) / ((spanLng * Math.PI) / 180);
+        const zoomY = ((this.height / this.width) * (2 * Math.PI)) / spanMercY;
+        this.zoom = Math.max(1.1, Math.min(600, Math.min(zoomX, zoomY)));
+        this.render();
+      }
+
+      bindEvents() {
+        const getCoords = (e) => {
+          const rect = this.canvas.getBoundingClientRect();
+          const clientX = e.touches ? e.touches[0].clientX : e.clientX;
+          const clientY = e.touches ? e.touches[0].clientY : e.clientY;
+          return { x: clientX - rect.left, y: clientY - rect.top };
+        };
+
+        const onDown = (e) => {
+          const { x, y } = getCoords(e);
+          this.isDragging = true;
+          this.dragMoved = false;
+          this.lastPointerX = x;
+          this.lastPointerY = y;
+        };
+
+        const onMove = (e) => {
+          if (!this.isDragging) return;
+          const { x, y } = getCoords(e);
+          const dx = x - this.lastPointerX;
+          const dy = y - this.lastPointerY;
+          if (Math.abs(dx) > 3 || Math.abs(dy) > 3) {
+            this.dragMoved = true;
+          }
+          if (this.dragMoved) {
+            const scale = (this.width / (2 * Math.PI)) * this.zoom;
+            this.centerLng -= (dx / scale) * (180 / Math.PI);
+            this.centerLng = ((((this.centerLng + 180) % 360) + 360) % 360) - 180;
+
+            const newMercY = this.latToMercatorY(this.centerLat) + dy / scale;
+            this.centerLat = Math.max(-75, Math.min(75, this.mercatorYToLat(newMercY)));
+
+            this.lastPointerX = x;
+            this.lastPointerY = y;
+            this.render();
+          }
+        };
+
+        const onUp = () => {
+          if (!this.isDragging) return;
+          this.isDragging = false;
+          if (!this.dragMoved) {
+            const latLng = this.screenToLatLng(this.lastPointerX, this.lastPointerY);
+            this.guessPin = latLng;
+            this.render();
+            if (this.onPinPlaced) {
+              this.onPinPlaced(latLng.lat, latLng.lng);
+            }
+          }
+        };
+
+        this.canvas.addEventListener('mousedown', onDown);
+        window.addEventListener('mousemove', onMove);
+        window.addEventListener('mouseup', onUp);
+
+        this.canvas.addEventListener('touchstart', onDown, { passive: true });
+        this.canvas.addEventListener('touchmove', (e) => {
+          if (this.isDragging) e.preventDefault();
+          onMove(e);
+        }, { passive: false });
+        this.canvas.addEventListener('touchend', onUp);
+
+        this.canvas.addEventListener('wheel', (e) => {
+          e.preventDefault();
+          const { x, y } = getCoords(e);
+          const factor = e.deltaY < 0 ? 1.45 : 0.69;
+          this.setZoom(this.zoom * factor, x, y);
+        }, { passive: false });
+      }
+
+      // Draw Google Maps Teardrop Pin Marker
+      drawGooglePin(x, y, fillColor, darkStroke, badgeText = '') {
+        const ctx = this.ctx;
+        ctx.save();
+
+        // Ground shadow ellipse
+        ctx.beginPath();
+        ctx.ellipse(x, y, 6, 2.5, 0, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.28)';
+        ctx.fill();
+
+        // Teardrop pin path
+        const r = 10;
+        const tipY = y;
+        const centerY = y - 22;
+        ctx.beginPath();
+        ctx.moveTo(x, tipY);
+        ctx.bezierCurveTo(x - 3, y - 8, x - r, centerY + 4, x - r, centerY);
+        ctx.arc(x, centerY, r, Math.PI, 0, false);
+        ctx.bezierCurveTo(x + r, centerY + 4, x + 3, y - 8, x, tipY);
+        ctx.closePath();
+
+        ctx.fillStyle = fillColor;
+        ctx.fill();
+        ctx.lineWidth = 1.6;
+        ctx.strokeStyle = darkStroke;
+        ctx.stroke();
+
+        // Inner dark dot
+        ctx.beginPath();
+        ctx.arc(x, centerY, 3.6, 0, Math.PI * 2);
+        ctx.fillStyle = '#ffffff';
+        ctx.fill();
+
+        if (badgeText) {
+          ctx.font = '700 11px Roboto, Inter, sans-serif';
+          const pad = 6;
+          const tw = ctx.measureText(badgeText).width;
+          ctx.fillStyle = '#ffffff';
+          ctx.beginPath();
+          ctx.roundRect(x - tw / 2 - pad, centerY - 28, tw + pad * 2, 17, 4);
+          ctx.fill();
+          ctx.strokeStyle = '#cbd5e1';
+          ctx.lineWidth = 1;
+          ctx.stroke();
+
+          ctx.fillStyle = '#1e293b';
+          ctx.textAlign = 'center';
+          ctx.fillText(badgeText, x, centerY - 16);
+        }
+
+        ctx.restore();
+      }
+
+      // Draw angled street label along a road segment (Google Maps style)
+      drawStreetLabel(text, x1, y1, x2, y2, isMajor) {
+        const dx = x2 - x1;
+        const dy = y2 - y1;
+        const len = Math.hypot(dx, dy);
+        if (len < 48) return; // Only draw when segment is long enough on screen
+
+        let angle = Math.atan2(dy, dx);
+        if (angle > Math.PI / 2 || angle < -Math.PI / 2) {
+          angle += Math.PI; // Keep text right-side up
+        }
+
+        const midX = (x1 + x2) / 2;
+        const midY = (y1 + y2) / 2;
+
+        const ctx = this.ctx;
+        ctx.save();
+        ctx.translate(midX, midY);
+        ctx.rotate(angle);
+        ctx.font = isMajor ? '600 10px Roboto, Inter, sans-serif' : '500 9.5px Roboto, Inter, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.92)';
+        ctx.strokeText(text, 0, 0);
+        ctx.fillStyle = isMajor ? '#3c4043' : '#5f6368';
+        ctx.fillText(text, 0, 0);
+        ctx.restore();
+      }
+
+      render() {
+        const ctx = this.ctx;
+        const w = this.width;
+        const h = this.height;
+        const isTerrain = this.mapStyle === 'terrain';
+
+        // 1. Google Maps Ocean Color (#aadaff)
+        ctx.fillStyle = isTerrain ? '#9cc0f9' : '#aadaff';
+        ctx.fillRect(0, 0, w, h);
+
+        // Subtle Lat/Lng Grid
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.25)';
+        ctx.lineWidth = 1;
+        if (this.zoom < 8) {
+          for (let lng = -180; lng <= 180; lng += 30) {
+            const p = this.latLngToScreen(0, lng);
+            ctx.beginPath();
+            ctx.moveTo(p.x, 0);
+            ctx.lineTo(p.x, h);
+            ctx.stroke();
+          }
+          for (let lat = -60; lat <= 75; lat += 30) {
+            const p = this.latLngToScreen(lat, 0);
+            ctx.beginPath();
+            ctx.moveTo(0, p.y);
+            ctx.lineTo(w, p.y);
+            ctx.stroke();
+          }
+        }
+
+        // 2. Landmasses (Google Maps Off-White / Warm Cream #f1f3f4 or Terrain Green #e4eed8)
+        const offsets = [-360, 0, 360];
+        ctx.fillStyle = isTerrain ? '#e6efd8' : '#f1f3f4';
+        ctx.strokeStyle = '#8ab4f8';
+        ctx.lineWidth = 1.2;
+
+        const scale = (this.width / (2 * Math.PI)) * this.zoom;
+        const centerMercY = this.latToMercatorY(this.centerLat);
+
+        for (const offset of offsets) {
+          for (const poly of WORLD_LANDMASSES) {
+            ctx.beginPath();
+            poly.forEach(([lng, lat], idx) => {
+              const pointMercY = this.latToMercatorY(lat);
+              const x = this.width / 2 + (((lng + offset - this.centerLng) * Math.PI) / 180) * scale;
+              const y = this.height / 2 - (pointMercY - centerMercY) * scale;
+              if (idx === 0) ctx.moveTo(x, y);
+              else ctx.lineTo(x, y);
+            });
+            ctx.closePath();
+            ctx.fill();
+            ctx.stroke();
+          }
+        }
+
+        // 3. Country Borders (Google Maps Grey Political Lines)
+        ctx.strokeStyle = '#bdc1c6';
+        ctx.lineWidth = Math.min(1.8, 0.8 + this.zoom * 0.08);
+        for (const offset of offsets) {
+          for (const border of COUNTRY_BORDERS) {
+            ctx.beginPath();
+            border.forEach(([lng, lat], idx) => {
+              const pointMercY = this.latToMercatorY(lat);
+              const x = this.width / 2 + (((lng + offset - this.centerLng) * Math.PI) / 180) * scale;
+              const y = this.height / 2 - (pointMercY - centerMercY) * scale;
+              if (idx === 0) ctx.moveTo(x, y);
+              else ctx.lineTo(x, y);
+            });
+            ctx.stroke();
+          }
+        }
+
+        // 4. Transcontinental & National Highways (Google Maps Orange/Amber Motorways)
+        if (this.zoom >= 1.6) {
+          for (const hwy of MAJOR_HIGHWAYS) {
+            // Outer casing
+            ctx.beginPath();
+            hwy.pts.forEach(([lng, lat], idx) => {
+              const pt = this.latLngToScreen(lat, lng);
+              if (idx === 0) ctx.moveTo(pt.x, pt.y);
+              else ctx.lineTo(pt.x, pt.y);
+            });
+            ctx.strokeStyle = '#e37400';
+            ctx.lineWidth = this.zoom > 15 ? 4.5 : 2.6;
+            ctx.lineCap = 'round';
+            ctx.lineJoin = 'round';
+            ctx.stroke();
+
+            // Inner yellow-orange fill
+            ctx.strokeStyle = '#fbbc04';
+            ctx.lineWidth = this.zoom > 15 ? 2.5 : 1.3;
+            ctx.stroke();
+
+            // Highway Route Shield Badge when zoomed in
+            if (this.zoom >= 4.0) {
+              const midIdx = Math.floor(hwy.pts.length / 2);
+              const [mLng, mLat] = hwy.pts[midIdx];
+              const mPt = this.latLngToScreen(mLat, mLng);
+              if (mPt.x > 10 && mPt.x < w - 10 && mPt.y > 10 && mPt.y < h - 10) {
+                ctx.font = '700 9px Roboto, Inter, sans-serif';
+                const tw = ctx.measureText(hwy.label).width + 8;
+                ctx.fillStyle = '#ffffff';
+                ctx.beginPath();
+                ctx.roundRect(mPt.x - tw / 2, mPt.y - 7, tw, 14, 3);
+                ctx.fill();
+                ctx.strokeStyle = '#9aa0a6';
+                ctx.lineWidth = 1;
+                ctx.stroke();
+                ctx.fillStyle = '#3c4043';
+                ctx.textAlign = 'center';
+                ctx.fillText(hwy.label, mPt.x, mPt.y + 3);
+              }
+            }
+          }
+        }
+
+        // 5. Detailed City Parks, Street Grids & Street Names (Visible when zoomed into cities!)
+        if (this.zoom >= 14) {
+          for (const net of CITY_STREET_NETWORKS) {
+            const centerPt = this.latLngToScreen(net.lat, net.lng);
+            if (centerPt.x < -300 || centerPt.x > w + 300 || centerPt.y < -300 || centerPt.y > h + 300) {
+              continue;
+            }
+
+            // Draw Green Parks (Google Maps Park Green #ceead6)
+            for (const park of net.parks) {
+              const p1 = this.latLngToScreen(park.lat + park.rLat, park.lng - park.rLng);
+              const p2 = this.latLngToScreen(park.lat - park.rLat, park.lng + park.rLng);
+              const pw = Math.max(12, p2.x - p1.x);
+              const ph = Math.max(10, p2.y - p1.y);
+
+              ctx.fillStyle = '#ceead6';
+              ctx.beginPath();
+              ctx.roundRect(p1.x, p1.y, pw, ph, 6);
+              ctx.fill();
+
+              if (this.zoom >= 35) {
+                ctx.font = '600 10px Roboto, Inter, sans-serif';
+                ctx.fillStyle = '#137333';
+                ctx.textAlign = 'center';
+                ctx.fillText(park.name, p1.x + pw / 2, p1.y + ph / 2 + 3);
+              }
+            }
+
+            // Draw City Blocks / Procedural Side Streets when deeply zoomed
+            if (this.zoom >= 45) {
+              const step = 0.0022;
+              ctx.strokeStyle = '#dadce0';
+              ctx.lineWidth = 4;
+              for (let dLat = -0.0088; dLat <= 0.0088; dLat += step) {
+                const a = this.latLngToScreen(net.lat + dLat, net.lng - 0.011);
+                const b = this.latLngToScreen(net.lat + dLat, net.lng + 0.011);
+                ctx.beginPath();
+                ctx.moveTo(a.x, a.y);
+                ctx.lineTo(b.x, b.y);
+                ctx.stroke();
+              }
+              for (let dLng = -0.011; dLng <= 0.011; dLng += step * 1.3) {
+                const a = this.latLngToScreen(net.lat - 0.0088, net.lng + dLng);
+                const b = this.latLngToScreen(net.lat + 0.0088, net.lng + dLng);
+                ctx.beginPath();
+                ctx.moveTo(a.x, a.y);
+                ctx.lineTo(b.x, b.y);
+                ctx.stroke();
+              }
+
+              // White inner fill for procedural local streets
+              ctx.strokeStyle = '#ffffff';
+              ctx.lineWidth = 2.4;
+              for (let dLat = -0.0088; dLat <= 0.0088; dLat += step) {
+                const a = this.latLngToScreen(net.lat + dLat, net.lng - 0.011);
+                const b = this.latLngToScreen(net.lat + dLat, net.lng + 0.011);
+                ctx.beginPath();
+                ctx.moveTo(a.x, a.y);
+                ctx.lineTo(b.x, b.y);
+                ctx.stroke();
+              }
+              for (let dLng = -0.011; dLng <= 0.011; dLng += step * 1.3) {
+                const a = this.latLngToScreen(net.lat - 0.0088, net.lng + dLng);
+                const b = this.latLngToScreen(net.lat + 0.0088, net.lng + dLng);
+                ctx.beginPath();
+                ctx.moveTo(a.x, a.y);
+                ctx.lineTo(b.x, b.y);
+                ctx.stroke();
+              }
+            }
+
+            // Draw Named City Avenues & Streets (White with Grey Casing / Yellow for Avenues)
+            for (const st of net.streets) {
+              const screenPts = st.pts.map(([lng, lat]) => this.latLngToScreen(lat, lng));
+
+              // Road casing
+              ctx.beginPath();
+              screenPts.forEach((p, idx) => {
+                if (idx === 0) ctx.moveTo(p.x, p.y);
+                else ctx.lineTo(p.x, p.y);
+              });
+              ctx.strokeStyle = st.major ? '#f29900' : '#bdc1c6';
+              ctx.lineWidth = st.major ? 7 : 5.5;
+              ctx.lineCap = 'round';
+              ctx.lineJoin = 'round';
+              ctx.stroke();
+
+              // Road interior
+              ctx.strokeStyle = st.major ? '#fef7e0' : '#ffffff';
+              ctx.lineWidth = st.major ? 4.5 : 3.5;
+              ctx.stroke();
+
+              // Street Name Text along the road
+              if (this.zoom >= 24 && screenPts.length >= 2) {
+                const mid = Math.floor((screenPts.length - 1) / 2);
+                this.drawStreetLabel(
+                  st.name,
+                  screenPts[mid].x,
+                  screenPts[mid].y,
+                  screenPts[mid + 1].x,
+                  screenPts[mid + 1].y,
+                  st.major
+                );
+              }
+            }
+          }
+        }
+
+        // 6. Water Body Labels (Google Maps Italic Blue)
+        if (this.zoom >= 1.1 && this.zoom <= 4.0) {
+          ctx.font = 'italic 500 10px Roboto, Inter, sans-serif';
+          ctx.fillStyle = '#1967d2';
+          ctx.textAlign = 'center';
+          for (const water of WATER_LABELS) {
+            const pt = this.latLngToScreen(water.lat, water.lng);
+            if (pt.x > 20 && pt.x < w - 20 && pt.y > 15 && pt.y < h - 15) {
+              ctx.fillText(water.name, pt.x, pt.y);
+            }
+          }
+        }
+
+        // 7. Country Labels (Google Maps Uppercase Grey Typography with White Halo)
+        ctx.font = '600 10px Roboto, Inter, sans-serif';
+        ctx.textAlign = 'center';
+        for (const c of COUNTRY_LABELS) {
+          if (this.zoom >= c.minZoom && this.zoom <= c.maxZoom) {
+            const pt = this.latLngToScreen(c.lat, c.lng);
+            if (pt.x > 15 && pt.x < w - 15 && pt.y > 12 && pt.y < h - 12) {
+              ctx.lineWidth = 2.5;
+              ctx.strokeStyle = 'rgba(255, 255, 255, 0.85)';
+              ctx.strokeText(c.name, pt.x, pt.y);
+              ctx.fillStyle = '#5f6368';
+              ctx.fillText(c.name, pt.x, pt.y);
+            }
+          }
+        }
+
+        // 8. City Dots & Names (Google Maps Dark Grey Labels with White Halo)
+        if (this.zoom >= 1.3 && this.zoom <= 60) {
+          for (const city of REFERENCE_CITIES) {
+            if (city.tier === 2 && this.zoom < 2.3) continue;
+            const pt = this.latLngToScreen(city.lat, city.lng);
+            if (pt.x >= -20 && pt.x <= w + 20 && pt.y >= -15 && pt.y <= h + 15) {
+              // City circle marker
+              ctx.beginPath();
+              ctx.arc(pt.x, pt.y, city.tier === 1 ? 3 : 2.2, 0, Math.PI * 2);
+              ctx.fillStyle = '#ffffff';
+              ctx.fill();
+              ctx.lineWidth = 1.4;
+              ctx.strokeStyle = '#3c4043';
+              ctx.stroke();
+
+              // City Name
+              ctx.font = city.tier === 1 ? '600 11px Roboto, Inter, sans-serif' : '500 10px Roboto, Inter, sans-serif';
+              ctx.textAlign = 'left';
+              ctx.lineWidth = 3;
+              ctx.strokeStyle = 'rgba(255, 255, 255, 0.9)';
+              ctx.strokeText(city.name, pt.x + 6, pt.y + 3.5);
+              ctx.fillStyle = '#202124';
+              ctx.fillText(city.name, pt.x + 6, pt.y + 3.5);
+            }
+          }
+        }
+
+        // 9. Dashed Comparison Line if both pins exist
+        if (this.guessPin && this.actualPin) {
+          const p1 = this.latLngToScreen(this.guessPin.lat, this.guessPin.lng);
+          const p2 = this.latLngToScreen(this.actualPin.lat, this.actualPin.lng);
+          ctx.save();
+          ctx.beginPath();
+          ctx.setLineDash([6, 5]);
+          ctx.moveTo(p1.x, p1.y);
+          ctx.lineTo(p2.x, p2.y);
+          ctx.strokeStyle = '#1a73e8';
+          ctx.lineWidth = 2.8;
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        // 10. Google Maps Teardrop Pins for Target & Guess
+        if (this.actualPin) {
+          const p = this.latLngToScreen(this.actualPin.lat, this.actualPin.lng);
+          this.drawGooglePin(p.x, p.y, '#1e8e3e', '#0d652d', 'Target');
+        }
+
+        if (this.guessPin) {
+          const p = this.latLngToScreen(this.guessPin.lat, this.guessPin.lng);
+          this.drawGooglePin(p.x, p.y, '#ea4335', '#a50e0e', this.actualPin ? 'Your Guess' : '');
+        }
+      }
+    }
+
+    // =========================================================================
+    // 4. GAME STATE, STREET VIEW WALKING & SCORING LOGIC
+    // =========================================================================
+    const TOTAL_ROUNDS = 5;
+    let gameLocations = [];
+    let currentRoundIndex = 0;
+    let totalScore = 0;
+    let roundHistory = [];
+    let currentGuess = null;
+    let hintUsedThisRound = false;
+    let timerSeconds = 0;
+    let timerInterval = null;
+
+    // Live Street View Walker State
+    let liveLat = 0;
+    let liveLng = 0;
+    let liveHeading = 0;
+    let livePitch = 5;
+    let stepCounter = 0;
+
+    let guessWorldMap = null;
+    let resultWorldMap = null;
+
+    function pickRandomLocations(count) {
+      const copy = [...LOCATION_POOL];
+      for (let i = copy.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [copy[i], copy[j]] = [copy[j], copy[i]];
+      }
+      return copy.slice(0, count);
+    }
+
+    function getCardinalLabel(deg) {
+      const norm = ((deg % 360) + 360) % 360;
+      const dirs = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
+      const idx = Math.round(norm / 45) % 8;
+      return `${dirs[idx]} (${Math.round(norm)}°)`;
+    }
+
+    function updateStreetViewCamera() {
+      const normHeading = ((liveHeading % 360) + 360) % 360;
+      document.getElementById('compass-dir').textContent = getCardinalLabel(normHeading);
+      document.getElementById('step-count').textContent = stepCounter;
+
+      const url = `https://www.google.com/maps/embed/v1/streetview?key=__CODING_CANVAS_MAPS_EMBED_API_KEY__&location=${liveLat.toFixed(6)},${liveLng.toFixed(6)}&heading=${Math.round(normHeading)}&pitch=${livePitch}&fov=85`;
+      document.getElementById('streetview-frame').src = url;
+    }
+
+    function walkStreetView(directionMultiplier) {
+      const stepMeters = 35 * directionMultiplier;
+      const rad = (liveHeading * Math.PI) / 180;
+      const dLat = (stepMeters * Math.cos(rad)) / 111320;
+      const dLng = (stepMeters * Math.sin(rad)) / (111320 * Math.cos((liveLat * Math.PI) / 180));
+
+      liveLat += dLat;
+      liveLng += dLng;
+      stepCounter++;
+      updateStreetViewCamera();
+    }
+
+    function rotateStreetView(deltaDeg) {
+      liveHeading = (liveHeading + deltaDeg + 360) % 360;
+      updateStreetViewCamera();
+    }
+
+    function calculateDistanceKm(lat1, lon1, lat2, lon2) {
+      const R = 6371;
+      const dLat = ((lat2 - lat1) * Math.PI) / 180;
+      const dLon = ((lon2 - lon1) * Math.PI) / 180;
+      const a =
+        Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+        Math.cos((lat1 * Math.PI) / 180) *
+          Math.cos((lat2 * Math.PI) / 180) *
+          Math.sin(dLon / 2) *
+          Math.sin(dLon / 2);
+      const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+      return R * c;
+    }
+
+    function calculatePoints(distanceKm, usedHint) {
+      let raw = Math.round(5000 * Math.exp(-distanceKm / 1850));
+      if (distanceKm < 0.25) raw = 5000;
+      if (usedHint) raw = Math.max(0, raw - 500);
+      return raw;
+    }
+
+    function startTimer() {
+      clearInterval(timerInterval);
+      timerSeconds = 0;
+      updateTimerDisplay();
+      timerInterval = setInterval(() => {
+        timerSeconds++;
+        updateTimerDisplay();
+      }, 1000);
+    }
+
+    function updateTimerDisplay() {
+      const mins = String(Math.floor(timerSeconds / 60)).padStart(2, '0');
+      const secs = String(timerSeconds % 60).padStart(2, '0');
+      document.getElementById('hud-timer').textContent = `${mins}:${secs}`;
+    }
+
+    function handlePinPlaced(lat, lng) {
+      currentGuess = { lat, lng };
+      document.getElementById('pin-status').textContent = `Pinned: ${lat.toFixed(3)}°, ${lng.toFixed(3)}°`;
+      const guessBtn = document.getElementById('guess-btn');
+      guessBtn.disabled = false;
+      guessBtn.className = "w-full py-2.5 px-4 font-display font-bold text-sm uppercase tracking-wider transition flex items-center justify-center gap-2 bg-emerald-500 hover:bg-emerald-400 text-slate-950 cursor-pointer shrink-0";
+      guessBtn.innerHTML = '<span>Submit Guess</span>';
+    }
+
+    function updateZoomBadge(zoom) {
+      const badge = document.getElementById('map-zoom-badge');
+      if (zoom >= 24) badge.textContent = 'Street View Level';
+      else if (zoom >= 8) badge.textContent = 'City Level';
+      else if (zoom >= 2.2) badge.textContent = 'Country & Highways';
+      else badge.textContent = 'World View';
+    }
+
+    function loadRound(index) {
+      const loc = gameLocations[index];
+      currentGuess = null;
+      hintUsedThisRound = false;
+
+      liveLat = loc.lat;
+      liveLng = loc.lng;
+      liveHeading = loc.heading;
+      livePitch = loc.pitch;
+      stepCounter = 0;
+
+      document.getElementById('hud-round').textContent = `${index + 1} / ${TOTAL_ROUNDS}`;
+      document.getElementById('hud-score').textContent = totalScore.toLocaleString();
+      document.getElementById('clue-banner').classList.add('hidden');
+      document.getElementById('hint-btn').disabled = false;
+      document.getElementById('hint-btn').classList.remove('opacity-50');
+
+      guessWorldMap.resetView();
+      document.getElementById('pin-status').textContent = 'Click map to pin • Zoom for streets';
+      const guessBtn = document.getElementById('guess-btn');
+      guessBtn.disabled = true;
+      guessBtn.className = "w-full py-2.5 px-4 font-display font-bold text-sm uppercase tracking-wider transition flex items-center justify-center gap-2 bg-slate-800 text-slate-400 cursor-not-allowed shrink-0";
+      guessBtn.innerHTML = '<span>Click Map to Place Pin</span>';
+
+      updateStreetViewCamera();
+      startTimer();
+    }
+
+    function submitGuess() {
+      if (!currentGuess) return;
+      clearInterval(timerInterval);
+
+      const target = gameLocations[currentRoundIndex];
+      const distKm = calculateDistanceKm(currentGuess.lat, currentGuess.lng, target.lat, target.lng);
+      const points = calculatePoints(distKm, hintUsedThisRound);
+      totalScore += points;
+
+      roundHistory.push({
+        round: currentRoundIndex + 1,
+        name: target.name,
+        distanceKm: distKm,
+        points: points
+      });
+
+      document.getElementById('hud-score').textContent = totalScore.toLocaleString();
+
+      document.getElementById('res-round-badge').textContent = `Round ${currentRoundIndex + 1} of ${TOTAL_ROUNDS}`;
+      document.getElementById('res-location-name').textContent = target.name;
+      document.getElementById('res-location-fact').textContent = target.fact;
+      document.getElementById('res-points').textContent = `+${points.toLocaleString()}`;
+      document.getElementById('res-distance').textContent = distKm < 1
+        ? `${Math.round(distKm * 1000)} m`
+        : `${distKm.toFixed(1)} km`;
+      document.getElementById('res-score-bar').style.width = `${Math.min(100, (points / 5000) * 100)}%`;
+
+      const nextBtn = document.getElementById('next-round-btn');
+      nextBtn.textContent = currentRoundIndex + 1 < TOTAL_ROUNDS ? 'Next Round →' : 'View Final Summary';
+
+      document.getElementById('round-modal').classList.remove('hidden');
+
+      requestAnimationFrame(() => {
+        resultWorldMap.resize();
+        resultWorldMap.fitPoints(currentGuess, { lat: target.lat, lng: target.lng });
+      });
+    }
+
+    function showFinalSummary() {
+      document.getElementById('round-modal').classList.add('hidden');
+      document.getElementById('final-total-score').textContent = `${totalScore.toLocaleString()} / ${(TOTAL_ROUNDS * 5000).toLocaleString()}`;
+
+      let rank = 'Globe Explorer';
+      if (totalScore >= 22500) rank = 'Grandmaster Cartographer';
+      else if (totalScore >= 18000) rank = 'Veteran Navigator';
+      else if (totalScore >= 12000) rank = 'Seasoned Traveler';
+      document.getElementById('final-rank-label').textContent = rank;
+
+      const breakdownEl = document.getElementById('final-breakdown');
+      breakdownEl.innerHTML = roundHistory.map(item => `
+        <div class="flex items-center justify-between bg-slate-800/80 border border-white/10 rounded-xl px-3.5 py-2.5 text-xs">
+          <div>
+            <div class="font-semibold text-white">Round ${item.round}: ${item.name}</div>
+            <div class="text-slate-400">Off by ${item.distanceKm < 1 ? Math.round(item.distanceKm * 1000) + ' m' : item.distanceKm.toFixed(1) + ' km'}</div>
+          </div>
+          <div class="font-display font-bold text-sm text-emerald-400">+${item.points.toLocaleString()}</div>
+        </div>
+      `).join('');
+
+      document.getElementById('summary-modal').classList.remove('hidden');
+    }
+
+    function startNewGame() {
+      gameLocations = pickRandomLocations(TOTAL_ROUNDS);
+      currentRoundIndex = 0;
+      totalScore = 0;
+      roundHistory = [];
+      document.getElementById('summary-modal').classList.add('hidden');
+      document.getElementById('round-modal').classList.add('hidden');
+      loadRound(0);
+    }
+
+    // =========================================================================
+    // 5. INITIALIZATION & CONTROLS BINDING
+    // =========================================================================
+    window.addEventListener('DOMContentLoaded', () => {
+      guessWorldMap = new InteractiveWorldMap(document.getElementById('guess-map-canvas'), {
+        interactive: true,
+        onPinPlaced: handlePinPlaced,
+        onZoomChange: updateZoomBadge
+      });
+
+      resultWorldMap = new InteractiveWorldMap(document.getElementById('result-map-canvas'), {
+        interactive: false
+      });
+
+      const resizeObserver = new ResizeObserver(() => {
+        if (guessWorldMap) guessWorldMap.resize();
+      });
+      resizeObserver.observe(document.getElementById('map-canvas-container'));
+      window.addEventListener('resize', () => {
+        if (guessWorldMap) guessWorldMap.resize();
+        if (resultWorldMap) resultWorldMap.resize();
+      });
+
+      startNewGame();
+
+      // Street View Movement Buttons
+      document.getElementById('move-forward-btn').addEventListener('click', () => walkStreetView(1));
+      document.getElementById('move-back-btn').addEventListener('click', () => walkStreetView(-1));
+      document.getElementById('turn-left-btn').addEventListener('click', () => rotateStreetView(-45));
+      document.getElementById('turn-right-btn').addEventListener('click', () => rotateStreetView(45));
+
+      // Keyboard WASD / Arrow Controls for Walking & Turning
+      window.addEventListener('keydown', (e) => {
+        if (!document.getElementById('round-modal').classList.contains('hidden') ||
+            !document.getElementById('summary-modal').classList.contains('hidden')) {
+          return;
+        }
+        const key = e.key.toLowerCase();
+        if (key === 'w' || e.key === 'ArrowUp') {
+          e.preventDefault();
+          walkStreetView(1);
+        } else if (key === 's' || e.key === 'ArrowDown') {
+          e.preventDefault();
+          walkStreetView(-1);
+        } else if (key === 'a' || e.key === 'ArrowLeft') {
+          e.preventDefault();
+          rotateStreetView(-45);
+        } else if (key === 'd' || e.key === 'ArrowRight') {
+          e.preventDefault();
+          rotateStreetView(45);
+        }
+      });
+
+      document.getElementById('return-start-btn').addEventListener('click', () => {
+        const loc = gameLocations[currentRoundIndex];
+        liveLat = loc.lat;
+        liveLng = loc.lng;
+        liveHeading = loc.heading;
+        livePitch = loc.pitch;
+        stepCounter = 0;
+        updateStreetViewCamera();
+      });
+
+      // Map Zoom, Style & Expand Buttons
+      document.getElementById('zoom-in-btn').addEventListener('click', () => {
+        guessWorldMap.setZoom(guessWorldMap.zoom * 1.75);
+      });
+      document.getElementById('zoom-out-btn').addEventListener('click', () => {
+        guessWorldMap.setZoom(guessWorldMap.zoom / 1.75);
+      });
+      document.getElementById('map-style-btn').addEventListener('click', (e) => {
+        const style = guessWorldMap.toggleStyle();
+        e.target.textContent = style === 'roadmap' ? 'Map' : 'Terrain';
+      });
+      document.getElementById('toggle-map-size').addEventListener('click', (e) => {
+        const wrapper = document.getElementById('minimap-wrapper');
+        const expanded = wrapper.classList.toggle('expanded');
+        e.target.textContent = expanded ? 'Shrink' : 'Expand';
+      });
+
+      // Guess, Clue & Round Navigation
+      document.getElementById('guess-btn').addEventListener('click', submitGuess);
+
+      document.getElementById('next-round-btn').addEventListener('click', () => {
+        document.getElementById('round-modal').classList.add('hidden');
+        currentRoundIndex++;
+        if (currentRoundIndex < TOTAL_ROUNDS) {
+          loadRound(currentRoundIndex);
+        } else {
+          showFinalSummary();
+        }
+      });
+
+      document.getElementById('play-again-btn').addEventListener('click', startNewGame);
+
+      document.getElementById('hint-btn').addEventListener('click', () => {
+        if (hintUsedThisRound) return;
+        hintUsedThisRound = true;
+        const loc = gameLocations[currentRoundIndex];
+        document.getElementById('clue-text').textContent = loc.clue;
+        document.getElementById('clue-banner').classList.remove('hidden');
+        document.getElementById('hint-btn').disabled = true;
+        document.getElementById('hint-btn').classList.add('opacity-50');
+      });
+    });
+  </script>
+</body>
+</html>
+
+
